@@ -17,7 +17,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -28,11 +27,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.5'
-          cache: true
 
       - name: Build debug APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: >
+          gradle assembleDebug
+          -Pandroid.useAndroidX=true
+          -Pandroid.enableJetifier=true
+          --no-daemon
+          --stacktrace
 
       - name: Collect APK
         shell: bash
