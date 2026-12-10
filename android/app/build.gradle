@@ -40,4 +40,7 @@ dependencies {
     implementation 'androidx.multidex:multidex:2.0.1'
     implementation 'androidx.media3:media3-exoplayer:1.0.0'
     implementation 'androidx.media3:media3-ui:1.0.0'
+    
+    // EKLENDİ: JsonParser ve JsonObject için zorunlu
+    implementation 'com.google.code.gson:gson:2.10.1'
 }
