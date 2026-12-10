@@ -146,7 +146,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var player: ExoPlayer
     private lateinit var playerView: PlayerView
-    private var videoId: String = ""
+    private var videoId: String = "dQw4w9WgXcQ" // Varsayılan test videosu (Never Gonna Give You Up)
     private var audioTracks: List<YTAudioTrack> = emptyList()
     private var currentTrack: YTAudioTrack? = null
 
@@ -158,10 +158,10 @@ class MainActivity : AppCompatActivity() {
         player = ExoPlayer.Builder(this).build()
         playerView.player = player
 
-        videoId = intent.getStringExtra("youtube_video_id") ?: ""
-        if (videoId.isEmpty()) {
-            finish()
-            return
+        // Intent ile video ID geldiyse onu kullan, gelmediyse varsayılanı oynat
+        val passedId = intent.getStringExtra("youtube_video_id")
+        if (!passedId.isNullOrEmpty()) {
+            videoId = passedId
         }
 
         loadAndPlay()
@@ -200,7 +200,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAudioMenu() {
         if (audioTracks.size <= 1) {
-            Toast.makeText(this, "Bu videoda fazla ses seçeneği yok", Toast.LENGTH_SHORT).show()
             return
         }
         val labels = audioTracks.map { track ->
