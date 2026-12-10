@@ -64,7 +64,6 @@ object YouTubeStreamService {
             conn.outputStream.write(body.toByteArray())
             conn.connect()
 
-            // DÜZELTME 1: BufferedReader okuma hatası giderildi
             val json = conn.inputStream.bufferedReader().use { it.readText() }
 
             val root = JsonParser.parseString(json).asJsonObject
@@ -90,7 +89,6 @@ object YouTubeStreamService {
 
                 if (mime.startsWith("audio/")) {
                     val track = fmt.getAsJsonObject("audioTrack")
-                    // DÜZELTME 2: Null-safety ve ifBlank sözdizimi düzeltildi
                     val id = track?.get("id")?.asString?.takeIf { it.isNotBlank() } ?: "default"
                     val itag = fmt.get("itag")?.asInt ?: 0
                     val bitrate = fmt.get("bitrate")?.asInt ?: 0
@@ -109,7 +107,6 @@ object YouTubeStreamService {
                 }
             }
 
-            // En öncelikli video itagını bul
             for (itag in videoPriority) {
                 val cand = videoUrls[itag]
                 if (cand != null) {
@@ -117,10 +114,8 @@ object YouTubeStreamService {
                     break
                 }
             }
-            // DÜZELTME 3: values() yerine values özelliği kullanıldı
             videoUrl = videoUrl ?: videoUrls.values.firstOrNull()
 
-            // Ses track'lerini oluştur
             for ((id, pair) in bestAudio) {
                 val track = bestAudioTrack[id] ?: JsonObject()
                 val name = track.get("displayName")?.asString?.takeIf { it.isNotBlank() } ?: "Ses"
@@ -173,11 +168,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadAndPlay() {
-        // Ağ isteği ana iş parçacığını (UI) kilitlememesi için arka planda çalıştırılıyor
         Thread {
             try {
                 val info = YouTubeStreamService.load(videoId)
-                Log.d("YTPlayer", "Title: ${info.title} \vert{} Video:${info.videoUrl}")
+                Log.d("YTPlayer", "Title: ${info.title} | Video: ${info.videoUrl}")
 
                 runOnUiThread {
                     audioTracks = info.audioTracks
@@ -192,8 +186,7 @@ class MainActivity : AppCompatActivity() {
                         showAudioMenu()
                     } else {
                         Log.e("YTPlayer", "Video URL bulunamadı")
-                        // DÜZELTME 4: Tanımsız statusView yerine Toast kullanıldı
-                        Toast.makeText(this, "Video URL'si bulunamadı", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Video URL bulunamadı", Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: Exception) {
@@ -214,7 +207,6 @@ class MainActivity : AppCompatActivity() {
             (if (track.id == currentTrack?.id) "✓ " else "") + track.name
         }.toTypedArray()
 
-        // DÜZELTME 5: setItems lambdasına (dialog, which) parametreleri eklendi
         AlertDialog.Builder(this)
             .setTitle("Ses")
             .setItems(labels) { _, which ->
@@ -227,3 +219,11 @@ class MainActivity : AppCompatActivity() {
     private fun switchTrack(track: YTAudioTrack) {
         currentTrack = track
         player.volume = 0f
+        Toast.makeText(this, "Ses: ${track.name}", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        player.release()
+    }
+}
