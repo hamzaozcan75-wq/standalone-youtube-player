@@ -25,7 +25,7 @@ object Ui {
 
     fun dp(context: Context, dp: Float): Int {
         return TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DP, dp, context.resources.displayMetrics
+            TypedValue.COMPLEX_UNIT_DIP, dp, context.resources.displayMetrics
         ).toInt()
     }
 
