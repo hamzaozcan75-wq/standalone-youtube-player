@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Simple YouTube Player</string>
+    <string name="title_activity_main">YouTube</string>
+    <string name="loading">Yükleniyor…</string>
+    <string name="error">Hata</string>
+    <string name="audio_track_switched">Ses: %s</string>
+    <string name="no_video">
+        <item name="youtube_video_id" type="string">
+            DEĞİŞKEN
+        </item>
+    </string>
+</resources>
