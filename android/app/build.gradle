@@ -16,13 +16,10 @@ android {
         multiDexEnabled true
 
         ndk {
-            // 32-bit (Galaxy A3 gibi eski cihazlar) ve 64-bit mimarileri destekle
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
         }
     }
 
-    // KRİTİK EKLEME: Release APK'nın V2 imzasıyla imzalanmasını sağlar.
-    // Android 7.0 (API 24) ve sonrası, V2 imzası olmayan APK'ları reddeder.
     signingConfigs {
         release {
             storeFile file(System.getProperty("user.home") + "/.android/debug.keystore")
@@ -40,9 +37,6 @@ android {
         }
     }
 
-    // KRİTİK EKLEME: Eski Android sürümlerinde (API 24 dahil) native kütüphanelerin
-    // sıkıştırılmamış olarak paketlenmesini sağlar. Bu ayar olmadan uygulama
-    // kurulur ama açılırken çöker.
     packagingOptions {
         jniLibs {
             useLegacyPackaging = true
@@ -60,13 +54,15 @@ android {
 }
 
 dependencies {
-    implementation 'androidx.core:core-ktx:1.3.2'
-    implementation 'androidx.appcompat:appcompat:1.2.0'
+    // GÜNCELLENDİ: Eski sürümler API 24'te çökmeye neden oluyordu
+    implementation 'androidx.core:core-ktx:1.10.1'
+    implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'com.google.android.material:material:1.9.0'
     implementation 'androidx.multidex:multidex:2.0.1'
-    implementation 'androidx.media3:media3-exoplayer:1.0.0'
-    implementation 'androidx.media3:media3-ui:1.0.0'
 
-    // EKLENDİ: JsonParser ve JsonObject için zorunlu
+    // GÜNCELLENDİ: Media3 1.0.0, Android 7.0'da codec sorunlarına yol açıyordu
+    implementation 'androidx.media3:media3-exoplayer:1.1.1'
+    implementation 'androidx.media3:media3-ui:1.1.1'
+
     implementation 'com.google.code.gson:gson:2.10.1'
 }
