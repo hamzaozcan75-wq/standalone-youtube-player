@@ -1,15 +1,16 @@
 package com.hamzaozcan.simpleyt
 
-import android.content.Intent
+import android.app.AlertDialog
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -63,16 +64,14 @@ object YouTubeStreamService {
             conn.outputStream.write(body.toByteArray())
             conn.connect()
 
-            val reader = BufferedReader(InputStreamReader(conn.inputStream))
-            val sb = StringBuilder()
-            var line: String?
-            while (line != null) { sb.append(line).readLine().also { line = it } }
-            val json = sb.toString()
+            // DÜZELTME 1: BufferedReader okuma hatası giderildi
+            val json = conn.inputStream.bufferedReader().use { it.readText() }
 
             val root = JsonParser.parseString(json).asJsonObject
             val streaming = root.getAsJsonObject("streamingData")
                 ?: throw IOException("Video akışı bulunamadı.")
             val formats = streaming.getAsJsonArray("adaptiveFormats")
+                ?: throw IOException("Format listesi bulunamadı.")
 
             var videoUrl: String? = null
             val videoPriority = listOf(136, 137, 135, 134, 133, 160)
@@ -81,52 +80,59 @@ object YouTubeStreamService {
             val audioTracks = mutableListOf<YTAudioTrack>()
             val bestAudio = mutableMapOf<String, Pair<String, Int>>()
             val bestAudioTrack = mutableMapOf<String, JsonObject>()
+            var fallbackDurationMs = 0L
 
             for (i in 0 until formats.size()) {
                 val fmt = formats.get(i).asJsonObject
-                val mime = fmt.get("mimeType").asString
-                val directUrl = fmt.get("url").asString
+                val mime = fmt.get("mimeType")?.asString ?: continue
+                val directUrl = fmt.get("url")?.asString ?: ""
                 if (directUrl.isEmpty()) continue
 
                 if (mime.startsWith("audio/")) {
                     val track = fmt.getAsJsonObject("audioTrack")
-                    val id = track?.get("id").asString?.orEmpty().ifBlank("default")
-                    if (audioTracks.any { it.id == id }) { /* already added */ }
-                    val itag = fmt.get("itag").asInt
-                    val score = (if (itag == 140) 1_000_000 else 0) + fmt.get("bitrate").asInt
+                    // DÜZELTME 2: Null-safety ve ifBlank sözdizimi düzeltildi
+                    val id = track?.get("id")?.asString?.takeIf { it.isNotBlank() } ?: "default"
+                    val itag = fmt.get("itag")?.asInt ?: 0
+                    val bitrate = fmt.get("bitrate")?.asInt ?: 0
+                    val score = (if (itag == 140) 1_000_000 else 0) + bitrate
                     val cur = bestAudio[id]
                     if (cur == null || cur.second < score) {
                         bestAudio[id] = directUrl to score
                         bestAudioTrack[id] = track ?: JsonObject()
                     }
-                    if (durationMs <= 0) {
-                        durationMs = fmt.get("approxDurationMs").asString?.toLongOrNull() ?: 0L
+                    if (fallbackDurationMs <= 0L) {
+                        fallbackDurationMs = fmt.get("approxDurationMs")?.asString?.toLongOrNull() ?: 0L
                     }
                 } else if (mime.startsWith("video/mp4")) {
-                    videoUrls[fmt.get("itag").asInt] = directUrl
+                    val itag = fmt.get("itag")?.asInt ?: 0
+                    videoUrls[itag] = directUrl
                 }
             }
 
-            // En önceliği olan video itagını bul
+            // En öncelikli video itagını bul
             for (itag in videoPriority) {
                 val cand = videoUrls[itag]
-                if (cand != null) { videoUrl = cand; break }
+                if (cand != null) {
+                    videoUrl = cand
+                    break
+                }
             }
-            videoUrl = videoUrl ?: videoUrls.values().firstOrNull()
+            // DÜZELTME 3: values() yerine values özelliği kullanıldı
+            videoUrl = videoUrl ?: videoUrls.values.firstOrNull()
 
-            // Ses track'lerini finalize et
+            // Ses track'lerini oluştur
             for ((id, pair) in bestAudio) {
                 val track = bestAudioTrack[id] ?: JsonObject()
-                val name = track.get("displayName").asString?.takeIf { it.isNotBlank() } ?: "Ses"
-                val isDefault = track.get("audioIsDefault").asBoolean
+                val name = track.get("displayName")?.asString?.takeIf { it.isNotBlank() } ?: "Ses"
+                val isDefault = track.get("audioIsDefault")?.asBoolean ?: false
                 audioTracks.add(YTAudioTrack(id, name, pair.first, isDefault))
             }
             if (audioTracks.isEmpty()) throw IOException("Bu videonun ses akışı bulunamadı.")
 
             val details = root.getAsJsonObject("videoDetails")
-            val title = details?.get("title").asString ?: "YouTube"
-            val durStr = details?.get("lengthSeconds").asString?.toLongOrNull() ?: 0L
-            val durationMs = durStr * 1000L
+            val title = details?.get("title")?.asString ?: "YouTube"
+            val durStr = details?.get("lengthSeconds")?.asString?.toLongOrNull() ?: 0L
+            val durationMs = if (durStr > 0L) durStr * 1000L else fallbackDurationMs
 
             return YTStreamInfo(
                 videoId = videoId,
@@ -157,59 +163,61 @@ class MainActivity : AppCompatActivity() {
         player = ExoPlayer.Builder(this).build()
         playerView.player = player
 
-        // Intent'den video ID'sini al
         videoId = intent.getStringExtra("youtube_video_id") ?: ""
         if (videoId.isEmpty()) {
             finish()
             return
         }
 
-        // Akışı yükle
         loadAndPlay()
     }
 
     private fun loadAndPlay() {
-        try {
-            val info = YouTubeStreamService.load(videoId)
-            Log.d("YTPlayer", "Title: ${info.title} | Video: ${info.videoUrl}")
+        // Ağ isteği ana iş parçacığını (UI) kilitlememesi için arka planda çalıştırılıyor
+        Thread {
+            try {
+                val info = YouTubeStreamService.load(videoId)
+                Log.d("YTPlayer", "Title: ${info.title} \vert{} Video:${info.videoUrl}")
 
-            audioTracks = info.audioTracks
+                runOnUiThread {
+                    audioTracks = info.audioTracks
+                    currentTrack = audioTracks.firstOrNull { it.isDefault } ?: audioTracks.firstOrNull()
 
-            // Varsayılan (default) ses track'ini seç
-            currentTrack = audioTracks.firstOrNull { it.isDefault }
-            if (currentTrack == null) currentTrack = audioTracks.firstOrNull()
+                    if (info.videoUrl.isNotEmpty()) {
+                        val mediaItem = MediaItem.fromUri(info.videoUrl)
+                        player.setMediaItem(mediaItem)
+                        player.prepare()
+                        player.playWhenReady = true
 
-            // Video URL'si varsa player'a ata
-            if (info.videoUrl.isNotEmpty()) {
-                val mediaItem = MediaItem.fromUri(info.videoUrl)
-                player.setMediaItem(mediaItem)
-                player.prepare()
-                player.playWhenReady = true
-
-                // Audio track seçimini göster
-                showAudioMenu()
-            } else {
-                Log.e("YTPlayer", "Video URL bulunamadı")
-                statusView.text = "Video URL'si bulunamadı"
+                        showAudioMenu()
+                    } else {
+                        Log.e("YTPlayer", "Video URL bulunamadı")
+                        // DÜZELTME 4: Tanımsız statusView yerine Toast kullanıldı
+                        Toast.makeText(this, "Video URL'si bulunamadı", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("YTPlayer", "Yükleme hatası", e)
+                runOnUiThread {
+                    Toast.makeText(this, "Akış alınamadı: ${e.message}", Toast.LENGTH_LONG).show()
+                }
             }
-        } catch (e: Exception) {
-            Log.e("YTPlayer", "Yükleme hatası", e)
-            statusView.text = "Akış alınamadı: ${e.message}"
-        }
+        }.start()
     }
 
     private fun showAudioMenu() {
         if (audioTracks.size <= 1) {
-            Ui.toast(this, "Bu videoda fazla ses seçeneği yok")
+            Toast.makeText(this, "Bu videoda fazla ses seçeneği yok", Toast.LENGTH_SHORT).show()
             return
         }
         val labels = audioTracks.map { track ->
             (if (track.id == currentTrack?.id) "✓ " else "") + track.name
         }.toTypedArray()
 
+        // DÜZELTME 5: setItems lambdasına (dialog, which) parametreleri eklendi
         AlertDialog.Builder(this)
             .setTitle("Ses")
-            .setItems(labels) { which ->
+            .setItems(labels) { _, which ->
                 switchTrack(audioTracks[which])
             }
             .setNegativeButton("Kapat", null)
@@ -218,15 +226,4 @@ class MainActivity : AppCompatActivity() {
 
     private fun switchTrack(track: YTAudioTrack) {
         currentTrack = track
-        // Video player'ı muted yap
-        player.setVolume(0f)
-        Ui.toast(this, "Ses: ${track.name}")
-        // TODO: Gerçek uygulamada ayrı audio player başlatılıp sync edilmeli
-        // Şimdilik video muted kalacak
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        player.release()
-    }
-}
+        player.volume = 0f
