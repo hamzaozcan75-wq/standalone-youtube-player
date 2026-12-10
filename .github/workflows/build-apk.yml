@@ -28,10 +28,10 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Build debug APK
+      - name: Build release APK
         working-directory: android
         run: >
-          gradle assembleDebug
+          gradle assembleRelease
           -Pandroid.useAndroidX=true
           -Pandroid.enableJetifier=true
           --no-daemon
@@ -41,9 +41,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist-android
-          cp android/app/build/outputs/apk/debug/app-debug.apk \
-             dist-android/SimpleYouTubePlayer-debug.apk
-          sha256sum dist-android/SimpleYouTubePlayer-debug.apk \
+          cp android/app/build/outputs/apk/release/app-release.apk \
+             dist-android/SimpleYouTubePlayer-release.apk
+          sha256sum dist-android/SimpleYouTubePlayer-release.apk \
              | tee dist-android/SHA256.txt
 
       - name: Upload APK
