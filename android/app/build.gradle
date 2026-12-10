@@ -28,6 +28,15 @@ android {
         }
     }
 
+    // KRİTİK EKLEME: Eski Android sürümlerinde (API 24 dahil) native kütüphanelerin
+    // sıkıştırılmamış olarak paketlenmesini sağlar. Bu ayar olmadan uygulama
+    // kurulur ama açılırken çöker.
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
