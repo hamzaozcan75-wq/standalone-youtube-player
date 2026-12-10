@@ -25,11 +25,6 @@ jobs:
           packages: "platforms;android-33,build-tools;33.0.0"
           cmdline-tools-version: "10406702"
 
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager --install "platforms;android-33" "build-tools;33.0.0"
-          yes | sdkmanager --licenses
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
