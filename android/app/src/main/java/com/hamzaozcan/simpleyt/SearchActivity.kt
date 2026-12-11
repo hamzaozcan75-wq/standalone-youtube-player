@@ -70,7 +70,7 @@ class SearchActivity : AppCompatActivity() {
             setHintTextColor(0xFF8A8A8A.toInt())
             setTextColor(Color.WHITE)
             textSize = 15f
-            singleLine = true
+            setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             setBackgroundColor(0xFF212121.toInt())
             setPadding(Ui.dp(this@SearchActivity, 12f), Ui.dp(this@SearchActivity, 8f),
