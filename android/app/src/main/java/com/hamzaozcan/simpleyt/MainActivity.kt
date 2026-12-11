@@ -2,11 +2,11 @@ package com.hamzaozcan.simpleyt
 
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -94,7 +94,9 @@ object YouTubeStreamService {
             ?: throw Exception("Format bulunamadı.")
 
         var videoUrl: String? = null
-        val videoPriority = listOf(136, 137, 135, 134, 133, 160, 18, 22)
+        // Galaxy A3 gibi eski/az bellekli cihazlarda 720p+ kareler takılabiliyor;
+        // önce 480p/360p denenir, sonra yüksek kalitelere geçilir.
+        val videoPriority = listOf(135, 134, 136, 133, 137, 160, 18, 22)
         val videoUrls = mutableMapOf<Int, String>()
         val audioTracks = mutableListOf<YTAudioTrack>()
         val bestAudio = mutableMapOf<String, Pair<String, Int>>()
@@ -170,15 +172,7 @@ class MainActivity : AppCompatActivity() {
     private var desktopMode = false
     private var fetchingNative = false
     private var lastErrorUrl: String? = null
-    private var audioManager: AudioManager? = null
-    private var focusRequest: AudioFocusRequest? = null
-    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        // Telefon görüşmesi veya başka bir uygulama sesi: web videosunu duraklat.
-        if (change == AudioManager.AUDIOFOCUS_LOSS ||
-            change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            pauseWebPlayback()
-        }
-    }
+    private var stallDialogShownFor: String? = null
 
     private val mobileHome = "https://m.youtube.com/"
     private val desktopHome = "https://www.youtube.com/"
@@ -258,24 +252,127 @@ class MainActivity : AppCompatActivity() {
     })();
     """
 
-    private val audioFocusBridgeScript = """
+    /**
+     * Web oynatıcı oynatmayı başlatıp ilk kareyi geçemezse sessizce haber verir.
+     * Oynatmayı durdurmaz; yalnızca yerel oynatıcı önerisi için kullanılır.
+     */
+    private val watchdogScript = """
     (function(){
-      if (window.__simpleYTBridgeReady) { return; }
-      window.__simpleYTBridgeReady = true;
-      window.__simpleYTPause = function(){
-        try {
-          var list = document.querySelectorAll('video');
-          for (var i = 0; i < list.length; i++) {
-            if (!list[i].paused) { list[i].pause(); }
-          }
-        } catch (e) {}
-      };
+      if (window.__sytWatchdogReady) { return; }
+      window.__sytWatchdogReady = true;
+      var seen = {};
+      function isWatch(){
+        try { return location.pathname === '/watch' || /[?&]v=/.test(location.search); }
+        catch (e) { return false; }
+      }
       document.addEventListener('play', function(e){
         var t = e.target;
         if (!t || t.tagName !== 'VIDEO') { return; }
-        if (t.offsetWidth < 200) { return; }
-        try { SimpleYTBridge.onPlaybackStarted(); } catch (err) {}
+        var url = location.href;
+        if (seen[url]) { return; }
+        seen[url] = 1;
+        setTimeout(function(){
+          var v = document.querySelector('video');
+          if (!v || v.paused) { return; }
+          if (v.currentTime > 0.5 || v.readyState >= 3) { return; }
+          if (!isWatch()) { return; }
+          seen[url] = 2;
+          try { SimpleYTBridge.onPlaybackStalled(url); } catch (err) {}
+        }, 9000);
       }, true);
+    })();
+    """
+
+    /**
+     * Eski WebView'larda YouTube'un kendi mini oynatıcısı çalışmayabiliyor.
+     * Bu betik videoyu sağ alta sabitleyip öneriler içinde gezinmeyi sağlar.
+     * Toolbar'daki "PiP" düğmesiyle açılıp kapatılabilir.
+     */
+    private val miniPlayerScript = """
+    (function(){
+      if (window.__sytMiniReady) { return; }
+      window.__sytMiniReady = true;
+      var PROPS = ['position','left','top','right','bottom','width','height',
+                   'max-width','z-index','background','border-radius','overflow',
+                   'box-shadow'];
+      var st = { docked: false, el: null };
+
+      function isWatch(){
+        try { return location.pathname === '/watch' || /[?&]v=/.test(location.search); }
+        catch (e) { return false; }
+      }
+      function findPlayer(){
+        var v = document.querySelector('video');
+        if (!v) { return null; }
+        var el = null;
+        try {
+          el = v.closest('#player-container-id, #player-container, #player, ' +
+                        '.html5-video-player, ytm-player, ytd-player');
+        } catch (e) {}
+        return el || v;
+      }
+      function relayout(){
+        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+      }
+      function dock(){
+        if (st.docked) { return true; }
+        if (!isWatch()) { return false; }
+        try { if (document.fullscreenElement) { return false; } } catch (e) {}
+        var el = findPlayer();
+        if (!el) { return false; }
+        var cs = null;
+        try { cs = window.getComputedStyle(el); } catch (e) {}
+        if (cs && (cs.position === 'fixed' || cs.position === 'sticky')) { return false; }
+        st.el = el;
+        var s = el.style;
+        s.setProperty('position','fixed','important');
+        s.setProperty('left','auto','important');
+        s.setProperty('top','auto','important');
+        s.setProperty('right','8px','important');
+        s.setProperty('bottom','8px','important');
+        s.setProperty('width','46vw','important');
+        s.setProperty('height','26vw','important');
+        s.setProperty('max-width','240px','important');
+        s.setProperty('z-index','2147483647','important');
+        s.setProperty('background','#000','important');
+        s.setProperty('border-radius','6px','important');
+        s.setProperty('overflow','hidden','important');
+        s.setProperty('box-shadow','0 2px 12px rgba(0,0,0,.7)','important');
+        st.docked = true;
+        setTimeout(relayout, 80);
+        setTimeout(relayout, 400);
+        return true;
+      }
+      function undock(){
+        if (!st.docked) { return; }
+        try {
+          for (var i = 0; i < PROPS.length; i++) { st.el.style.removeProperty(PROPS[i]); }
+        } catch (e) {}
+        st.docked = false;
+        st.el = null;
+        setTimeout(relayout, 80);
+      }
+      window.__sytMiniDock = dock;
+      window.__sytMiniUndock = undock;
+      window.__sytMiniToggle = function(){
+        if (st.docked) { undock(); return 'off'; }
+        return dock() ? 'on' : 'no';
+      };
+
+      var ticking = false;
+      document.addEventListener('scroll', function(){
+        if (ticking) { return; }
+        ticking = true;
+        setTimeout(function(){
+          ticking = false;
+          var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+          var vh = window.innerHeight || 600;
+          if (y > vh * 0.45) { dock(); }
+          else if (y < vh * 0.2) { undock(); }
+        }, 120);
+      }, true);
+      document.addEventListener('yt-navigate-finish', undock, true);
+      window.addEventListener('popstate', undock, true);
     })();
     """
 
@@ -387,9 +484,9 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 lastErrorUrl = null
-                // Ses odağı köprüsü: telefon araması veya başka uygulamanın sesi
-                // başladığında web videosunu duraklatır (izin gerektirmez).
-                view?.evaluateJavascript(audioFocusBridgeScript, null)
+                // Oynatma takılırsa yerel oynatıcı önerisi ve mini oynatıcı.
+                view?.evaluateJavascript(watchdogScript, null)
+                view?.evaluateJavascript(miniPlayerScript, null)
             }
         }
         view.webChromeClient = object : WebChromeClient() {
@@ -549,6 +646,7 @@ class MainActivity : AppCompatActivity() {
         bar.addView(pill("‹", 16f) { if (webView.canGoBack()) webView.goBack() })
         bar.addView(pill("›", 16f) { if (webView.canGoForward()) webView.goForward() })
         bar.addView(pill("⟳", 13f) { webView.reload() })
+        bar.addView(pill("PiP", 9f) { toggleMiniPlayer() })
         bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
         audioPill = pill("Ses", 11f) { openAudioMenu() }
@@ -567,8 +665,10 @@ class MainActivity : AppCompatActivity() {
             "Ana sayfa",
             "Arama (yedek ekran)",
             "Yerel oynatıcıda aç (dublaj)",
+            "Küçük oynatıcı (PiP) aç/kapat",
             if (desktopMode) "Mobil görünüme geç" else "Masaüstü görünüme geç",
             "Yenile",
+            "Tanılama bilgisi",
             "Çıkış"
         )
         AlertDialog.Builder(this)
@@ -578,13 +678,72 @@ class MainActivity : AppCompatActivity() {
                     0 -> webView.loadUrl(if (desktopMode) desktopHome else mobileHome)
                     1 -> startActivity(Intent(this, SearchActivity::class.java))
                     2 -> openNativeForCurrentVideo()
-                    3 -> toggleDesktopMode()
-                    4 -> webView.reload()
-                    5 -> finish()
+                    3 -> toggleMiniPlayer()
+                    4 -> toggleDesktopMode()
+                    5 -> webView.reload()
+                    6 -> showDiagnostics()
+                    7 -> finish()
                 }
             }
             .setNegativeButton("Kapat", null)
             .show()
+    }
+
+    private fun toggleMiniPlayer() {
+        val script = """
+        (function(){
+          if (!window.__sytMiniToggle) { return 'none'; }
+          return window.__sytMiniToggle();
+        })();
+        """
+        webView.evaluateJavascript(script) { raw ->
+            val result = raw?.trim('"')
+            when (result) {
+                "on" -> Ui.toast(this, "Küçük oynatıcı açıldı. Önerileri kaydırabilirsiniz.")
+                "off" -> Ui.toast(this, "Küçük oynatıcı kapatıldı.")
+                "no" -> Ui.toast(this, "Bu sayfada küçültülecek bir video yok.")
+                else -> Ui.toast(this, "Önce bir video oynatın.")
+            }
+        }
+    }
+
+    private fun showDiagnostics() {
+        val ua = runCatching { WebSettings.getDefaultUserAgent(this) }.getOrDefault("?")
+        val pageUrl = webView.url.orEmpty()
+        val script = """
+        (function(){
+          var v = document.querySelector('video');
+          var out = {
+            href: location.href,
+            hasVideo: !!v,
+            paused: v ? !!v.paused : null,
+            time: v ? Math.round(v.currentTime * 10) / 10 : null,
+            ready: v ? v.readyState : null,
+            error: (v && v.error) ? v.error.code : null,
+            miniDock: !!(window.__sytMiniToggle)
+          };
+          try { out.tracks = (v && v.audioTracks) ? v.audioTracks.length : 0; } catch (e) {}
+          return JSON.stringify(out);
+        })();
+        """
+        webView.evaluateJavascript(script) { raw ->
+            val details = decodeJsPayload(raw)?.toString(2) ?: "(okunamadı)"
+            val report = "WebView:\n$ua\n\nSayfa:\n$pageUrl\n\nOynatıcı:\n$details"
+            AlertDialog.Builder(this)
+                .setTitle("Tanılama")
+                .setMessage(report)
+                .setPositiveButton("Kopyala") { _, _ ->
+                    try {
+                        val clip = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clip.setPrimaryClip(ClipData.newPlainText("YouTube tanılama", report))
+                        Ui.toast(this, "Kopyalandı")
+                    } catch (e: Exception) {
+                        Ui.toast(this, "Kopyalanamadı")
+                    }
+                }
+                .setNegativeButton("Kapat", null)
+                .show()
+        }
     }
 
     private fun toggleDesktopMode() {
@@ -726,6 +885,10 @@ class MainActivity : AppCompatActivity() {
             showMessage("Önce bir YouTube videosu açın.")
             return
         }
+        openNativeForVideo(videoId)
+    }
+
+    private fun openNativeForVideo(videoId: String) {
         audioPill.isEnabled = false
         currentPlaybackTime { positionMs ->
             executor.execute {
@@ -854,47 +1017,39 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // -------------------------------------------------------------- ses odağı
-
-    @Suppress("DEPRECATION")
-    private fun requestAudioFocus() {
-        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
-            ?.also { audioManager = it } ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setOnAudioFocusChangeListener(audioFocusListener)
-                .build()
-            focusRequest = request
-            am.requestAudioFocus(request)
-        } else {
-            am.requestAudioFocus(
-                audioFocusListener,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN
-            )
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun abandonAudioFocus() {
-        val am = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            focusRequest?.let { am.abandonAudioFocusRequest(it) }
-            focusRequest = null
-        } else {
-            am.abandonAudioFocus(audioFocusListener)
-        }
-    }
-
     private fun pauseWebPlayback() {
         if (!this::webView.isInitialized) return
-        webView.evaluateJavascript("window.__simpleYTPause && window.__simpleYTPause();", null)
+        webView.evaluateJavascript(
+            "(function(){var l=document.querySelectorAll('video');" +
+                "for(var i=0;i<l.length;i++){try{if(!l[i].paused)l[i].pause();}catch(e){}}})();",
+            null
+        )
     }
 
     private inner class WebBridge {
+        /**
+         * Web oynatıcı ilk kareyi geçemediğinde çağrılır. Oynatmayı biz
+         * duraklatmıyoruz; yalnızca kullanıcıya yerel oynatıcı önerilir.
+         */
         @android.webkit.JavascriptInterface
-        fun onPlaybackStarted() {
-            runOnUiThread { requestAudioFocus() }
+        fun onPlaybackStalled(pageUrl: String?) {
+            val videoId = pageUrl?.let { extractVideoId(it) } ?: return
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (stallDialogShownFor == videoId) return@runOnUiThread
+                stallDialogShownFor = videoId
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Video takıldı")
+                    .setMessage(
+                        "YouTube'un web oynatıcısı videoyu başlatamadı. " +
+                            "Aynı videoyu yerel oynatıcıda (dublaj seçimiyle) açabilirsiniz."
+                    )
+                    .setPositiveButton("Yerel oynatıcı") { _, _ ->
+                        openNativeForVideo(videoId)
+                    }
+                    .setNegativeButton("Kapat", null)
+                    .show()
+            }
         }
     }
 
@@ -934,7 +1089,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         popups.clear()
-        abandonAudioFocus()
         super.onDestroy()
     }
 }
