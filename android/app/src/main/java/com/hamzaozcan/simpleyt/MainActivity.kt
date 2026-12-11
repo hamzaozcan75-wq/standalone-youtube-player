@@ -274,11 +274,13 @@ class MainActivity : AppCompatActivity() {
         setTimeout(function(){
           var v = document.querySelector('video');
           if (!v || v.paused) { return; }
-          if (v.currentTime > 0.5 || v.readyState >= 3) { return; }
+          if (v.currentTime > 0.5) { return; }
+          // Henüz veri bekleniyorsa "takıldı" demeyiz; yavaş bağlantı olabilir.
+          if (v.readyState < 2) { return; }
           if (!isWatch()) { return; }
           seen[url] = 2;
           try { SimpleYTBridge.onPlaybackStalled(url); } catch (err) {}
-        }, 9000);
+        }, 10000);
       }, true);
     })();
     """
@@ -322,7 +324,7 @@ class MainActivity : AppCompatActivity() {
         if (!el) { return false; }
         var cs = null;
         try { cs = window.getComputedStyle(el); } catch (e) {}
-        if (cs && (cs.position === 'fixed' || cs.position === 'sticky')) { return false; }
+        if (cs && cs.position === 'fixed') { return false; }
         st.el = el;
         var s = el.style;
         s.setProperty('position','fixed','important');
