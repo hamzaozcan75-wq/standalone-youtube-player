@@ -32,6 +32,13 @@
             android:exported="false"
             android:theme="@style/Theme.SimpleYouTubePlayer"/>
 
+        <activity
+            android:name=".SearchActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.SimpleYouTubePlayer"/>
+
     </application>
 
 </manifest>

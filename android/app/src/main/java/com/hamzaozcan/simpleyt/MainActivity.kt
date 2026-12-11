@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -325,6 +326,20 @@ class MainActivity : AppCompatActivity() {
                 val uri = request?.url ?: return false
                 return handleNavigation(uri)
             }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    Ui.toast(
+                        this@MainActivity,
+                        "Sayfa yüklenemedi (${error?.description ?: "ağ hatası"}). " +
+                            "Menüden yedek aramayı deneyin."
+                    )
+                }
+            }
         }
         view.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
@@ -497,6 +512,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPageMenu() {
         val options = arrayOf(
             "Ana sayfa",
+            "Arama (yedek ekran)",
             "Yerel oynatıcıda aç (dublaj)",
             if (desktopMode) "Mobil görünüme geç" else "Masaüstü görünüme geç",
             "Yenile",
@@ -507,10 +523,11 @@ class MainActivity : AppCompatActivity() {
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> webView.loadUrl(if (desktopMode) desktopHome else mobileHome)
-                    1 -> openNativeForCurrentVideo()
-                    2 -> toggleDesktopMode()
-                    3 -> webView.reload()
-                    4 -> finish()
+                    1 -> startActivity(Intent(this, SearchActivity::class.java))
+                    2 -> openNativeForCurrentVideo()
+                    3 -> toggleDesktopMode()
+                    4 -> webView.reload()
+                    5 -> finish()
                 }
             }
             .setNegativeButton("Kapat", null)
