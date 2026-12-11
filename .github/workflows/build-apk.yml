@@ -3,6 +3,9 @@ name: Build Standalone YouTube APK
 on:
   push:
     branches: [main, master]
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
   workflow_dispatch: {}
 
 jobs:
@@ -28,18 +31,10 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate debug keystore
-        run: |
-          mkdir -p ~/.android
-          keytool -genkey -v -keystore ~/.android/debug.keystore \
-            -storepass android -alias androiddebugkey -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-
-      - name: Build release APK
+      - name: Build debug APK
         working-directory: android
         run: >
-          gradle assembleRelease
+          gradle assembleDebug
           -Pandroid.useAndroidX=true
           -Pandroid.enableJetifier=true
           --no-daemon
@@ -49,9 +44,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist-android
-          cp android/app/build/outputs/apk/release/app-release.apk \
-             dist-android/SimpleYouTubePlayer-release.apk
-          sha256sum dist-android/SimpleYouTubePlayer-release.apk \
+          cp android/app/build/outputs/apk/debug/app-debug.apk \
+             dist-android/YouTubePlayer-debug.apk
+          sha256sum dist-android/YouTubePlayer-debug.apk \
              | tee dist-android/SHA256.txt
 
       - name: Upload APK

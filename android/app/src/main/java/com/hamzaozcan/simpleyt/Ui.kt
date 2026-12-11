@@ -8,6 +8,9 @@ import android.widget.TextView
 import android.widget.Toast
 
 object Ui {
+    val TextPrimary: Int = 0xFFFFFFFF.toInt()
+    val TextSecondary: Int = 0xFFB0B4BA.toInt()
+
     fun text(
         context: Context,
         label: String,
@@ -18,7 +21,7 @@ object Ui {
         return TextView(context).apply {
             text = label
             textSize = size
-            setTextColor(if (bold) 0xFFFFFFFF.toInt() else defaultColor)
+            setTextColor(if (bold) TextPrimary else defaultColor)
             gravity = Gravity.CENTER
         }
     }
@@ -37,7 +40,11 @@ object Ui {
     }
 
     fun button(context: Context, label: String, small: Boolean = false): TextView {
-        return text(context, label, if (small) 12f else 14f, 0xFFFFFFFF.toInt(), true)
+        return text(context, label, if (small) 12f else 14f, TextPrimary, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(context, 10f), dp(context, 6f), dp(context, 10f), dp(context, 6f))
+            background = rounded(context, 0x33FFFFFF, 8f)
+        }
     }
 
     fun toast(context: Context, message: String) {
