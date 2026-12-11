@@ -32,6 +32,8 @@ android {
     buildTypes {
         debug {}
         release {
+            // Güvenilirlik için küçültme kapalı: WebView köprüsü ve
+            // yansımalı JSON erişimi R8 ile bozulabiliyor.
             minifyEnabled false
             signingConfig signingConfigs.release
         }

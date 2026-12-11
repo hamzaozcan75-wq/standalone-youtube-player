@@ -1,15 +1,20 @@
 package com.hamzaozcan.simpleyt
 
 import android.app.AlertDialog
+import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -59,6 +64,8 @@ class YouTubeNativeActivity : AppCompatActivity() {
     private var isSeeking = false
     private var applyingTrack = false
     private var didApplyStart = false
+    private var isInPipMode = false
+    private var isFullscreen = false
 
     private val executor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
@@ -71,6 +78,10 @@ class YouTubeNativeActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Video oynarken ekranın kapanmasını engelle (izin gerektirmez).
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
         videoId = intent.getStringExtra("videoId").orEmpty()
         trackId = intent.getStringExtra("trackId").orEmpty()
         startMs = intent.getLongExtra("startMs", 0L)
@@ -208,6 +219,27 @@ class YouTubeNativeActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginStart = Ui.dp(this@YouTubeNativeActivity, 6f)
         })
+        
+        // Tam ekran butonu
+        row.addView(Ui.button(this, "⛶", small = true).apply {
+            setOnClickListener { toggleFullscreen() }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = Ui.dp(this@YouTubeNativeActivity, 6f)
+        })
+        
+        // PiP butonu (Android 8.0+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && 
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            row.addView(Ui.button(this, "PiP", small = true).apply {
+                setOnClickListener { enterPipMode() }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = Ui.dp(this@YouTubeNativeActivity, 6f)
+            })
+        }
         controls.addView(row, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -490,6 +522,89 @@ class YouTubeNativeActivity : AppCompatActivity() {
             } else {
                 ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             }
+    }
+
+    // -------------------------------------------------------------- yaşam döngüsü
+
+    private fun enableFullscreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.hide(android.view.WindowInsets.Type.systemBars())
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            )
+        }
+        isFullscreen = true
+    }
+
+    private fun disableFullscreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(true)
+            window.insetsController?.show(android.view.WindowInsets.Type.systemBars())
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
+        isFullscreen = false
+    }
+
+    private fun toggleFullscreen() {
+        if (isFullscreen) {
+            disableFullscreen()
+            Ui.toast(this, "Normal görünüm")
+        } else {
+            enableFullscreen()
+            Ui.toast(this, "Tam ekran (çıkmak için ⛶)")
+        }
+        // Kontroller her zaman görünür kalır; aksi halde tam ekrandan
+        // çıkış düğmesine erişilemiyordu.
+        controls.visibility = View.VISIBLE
+        if (isInPipMode) {
+            controls.visibility = View.GONE
+        }
+    }
+
+    private fun enterPipMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            } catch (e: Exception) {
+                Ui.toast(this, "PiP modu kullanılamıyor")
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            // PiP modunda kontrolleri gizle
+            controls.visibility = View.GONE
+            statusView.visibility = View.GONE
+        } else {
+            // Normal moda döndüğünde kontrolleri göster
+            controls.visibility = View.VISIBLE
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Kullanıcı home tuşuna bastığında PiP moduna geç (Android 8.0+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+            isPlaying && !isInPipMode) {
+            enterPipMode()
+        }
     }
 
     // -------------------------------------------------------------- yaşam döngüsü

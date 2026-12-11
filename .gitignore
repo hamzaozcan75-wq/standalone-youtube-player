@@ -1,0 +1,20 @@
+# Android / Gradle
+.gradle/
+android/.gradle/
+android/build/
+android/app/build/
+local.properties
+android/local.properties
+*.iml
+.idea/
+captures/
+
+# Build çıktıları
+Dist/
+dist-android/
+*.apk
+*.aab
+
+# İşletim sistemi
+Thumbs.db
+.DS_Store

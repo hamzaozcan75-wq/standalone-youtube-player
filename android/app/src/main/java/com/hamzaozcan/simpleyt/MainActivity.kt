@@ -5,6 +5,8 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -167,6 +169,16 @@ class MainActivity : AppCompatActivity() {
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var desktopMode = false
     private var fetchingNative = false
+    private var lastErrorUrl: String? = null
+    private var audioManager: AudioManager? = null
+    private var focusRequest: AudioFocusRequest? = null
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        // Telefon görüşmesi veya başka bir uygulama sesi: web videosunu duraklat.
+        if (change == AudioManager.AUDIOFOCUS_LOSS ||
+            change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            pauseWebPlayback()
+        }
+    }
 
     private val mobileHome = "https://m.youtube.com/"
     private val desktopHome = "https://www.youtube.com/"
@@ -246,6 +258,27 @@ class MainActivity : AppCompatActivity() {
     })();
     """
 
+    private val audioFocusBridgeScript = """
+    (function(){
+      if (window.__simpleYTBridgeReady) { return; }
+      window.__simpleYTBridgeReady = true;
+      window.__simpleYTPause = function(){
+        try {
+          var list = document.querySelectorAll('video');
+          for (var i = 0; i < list.length; i++) {
+            if (!list[i].paused) { list[i].pause(); }
+          }
+        } catch (e) {}
+      };
+      document.addEventListener('play', function(e){
+        var t = e.target;
+        if (!t || t.tagName !== 'VIDEO') { return; }
+        if (t.offsetWidth < 200) { return; }
+        try { SimpleYTBridge.onPlaybackStarted(); } catch (err) {}
+      }, true);
+    })();
+    """
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -318,6 +351,7 @@ class MainActivity : AppCompatActivity() {
                 safeBrowsingEnabled = true
             }
         }
+        view.addJavascriptInterface(WebBridge(), "SimpleYTBridge")
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
@@ -332,13 +366,30 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?,
                 error: WebResourceError?
             ) {
-                if (request?.isForMainFrame == true) {
-                    Ui.toast(
-                        this@MainActivity,
-                        "Sayfa yüklenemedi (${error?.description ?: "ağ hatası"}). " +
-                            "Menüden yedek aramayı deneyin."
+                if (request?.isForMainFrame != true) return
+                if (isFinishing || isDestroyed) return
+                val failedUrl = request.url?.toString().orEmpty()
+                if (failedUrl == lastErrorUrl) return
+                lastErrorUrl = failedUrl
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Sayfa açılamadı")
+                    .setMessage(
+                        "YouTube sayfası yüklenemedi.\n\n" +
+                            (error?.description?.toString().orEmpty())
                     )
-                }
+                    .setPositiveButton("Yedek arama") { _, _ ->
+                        startActivity(Intent(this@MainActivity, SearchActivity::class.java))
+                    }
+                    .setNegativeButton("Tekrar dene") { _, _ -> view?.reload() }
+                    .show()
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                lastErrorUrl = null
+                // Ses odağı köprüsü: telefon araması veya başka uygulamanın sesi
+                // başladığında web videosunu duraklatır (izin gerektirmez).
+                view?.evaluateJavascript(audioFocusBridgeScript, null)
             }
         }
         view.webChromeClient = object : WebChromeClient() {
@@ -480,32 +531,34 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(0xCC000000.toInt())
-            setPadding(Ui.dp(this@MainActivity, 4f), Ui.dp(this@MainActivity, 2f),
-                Ui.dp(this@MainActivity, 4f), Ui.dp(this@MainActivity, 2f))
+            // Galaxy A3 küçük ekran için daha kompakt toolbar
+            setPadding(Ui.dp(this@MainActivity, 2f), Ui.dp(this@MainActivity, 1f),
+                Ui.dp(this@MainActivity, 2f), Ui.dp(this@MainActivity, 1f))
         }
 
+        // Küçük ekran için daha küçük butonlar
         fun pill(label: String, size: Float, onClick: () -> Unit): TextView =
             Ui.text(this, label, size, Ui.TextPrimary, bold = true).apply {
                 gravity = Gravity.CENTER
-                setPadding(Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 6f),
-                    Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 6f))
-                background = Ui.rounded(this@MainActivity, 0x33000000, 8f)
+                setPadding(Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 4f),
+                    Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 4f))
+                background = Ui.rounded(this@MainActivity, 0x33000000, 6f)
                 setOnClickListener { onClick() }
             }
 
-        bar.addView(pill("‹", 18f) { if (webView.canGoBack()) webView.goBack() })
-        bar.addView(pill("›", 18f) { if (webView.canGoForward()) webView.goForward() })
-        bar.addView(pill("⟳", 15f) { webView.reload() })
+        bar.addView(pill("‹", 16f) { if (webView.canGoBack()) webView.goBack() })
+        bar.addView(pill("›", 16f) { if (webView.canGoForward()) webView.goForward() })
+        bar.addView(pill("⟳", 13f) { webView.reload() })
         bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
-        audioPill = pill("Ses", 13f) { openAudioMenu() }
+        audioPill = pill("Ses", 11f) { openAudioMenu() }
         bar.addView(audioPill, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = Ui.dp(this@MainActivity, 4f)
+            marginEnd = Ui.dp(this@MainActivity, 2f)
         })
 
-        bar.addView(pill("⋮", 18f) { showPageMenu() })
+        bar.addView(pill("⋮", 16f) { showPageMenu() })
         return bar
     }
 
@@ -658,6 +711,8 @@ class MainActivity : AppCompatActivity() {
     private fun openNativePlayer(info: YTStreamInfo, track: YTAudioTrack, startMs: Long) {
         audioPill.isEnabled = true
         audioPill.alpha = 1f
+        // Web oynatıcı ile yerel oynatıcının aynı anda ses vermesini engelle.
+        pauseWebPlayback()
         startActivity(Intent(this, YouTubeNativeActivity::class.java)
             .putExtra("videoId", info.videoId)
             .putExtra("trackId", track.id)
@@ -799,6 +854,50 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // -------------------------------------------------------------- ses odağı
+
+    @Suppress("DEPRECATION")
+    private fun requestAudioFocus() {
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+            ?.also { audioManager = it } ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+            focusRequest = request
+            am.requestAudioFocus(request)
+        } else {
+            am.requestAudioFocus(
+                audioFocusListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            focusRequest = null
+        } else {
+            am.abandonAudioFocus(audioFocusListener)
+        }
+    }
+
+    private fun pauseWebPlayback() {
+        if (!this::webView.isInitialized) return
+        webView.evaluateJavascript("window.__simpleYTPause && window.__simpleYTPause();", null)
+    }
+
+    private inner class WebBridge {
+        @android.webkit.JavascriptInterface
+        fun onPlaybackStarted() {
+            runOnUiThread { requestAudioFocus() }
+        }
+    }
+
     // -------------------------------------------------------------- lifecycle
 
     @Suppress("DEPRECATION")
@@ -835,6 +934,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         popups.clear()
+        abandonAudioFocus()
         super.onDestroy()
     }
 }
